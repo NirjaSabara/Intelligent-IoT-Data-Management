@@ -48,6 +48,7 @@ def validate_input(
     min_readings: int = 1,
     min_rows: int = None,  # deprecated alias for min_readings
     timestamp_is_index: bool = False,
+    require_sorted: bool = False,
 ) -> pd.DataFrame:
     """
     Validate a raw sensor data DataFrame against the shared Models input format (v4).
@@ -128,6 +129,9 @@ def validate_input(
             raise InputValidationError(
                 f"Duplicate timestamps found in index: {dupes[:5]}{' ...' if len(dupes) > 5 else ''}"
             )
+        if require_sorted and not df.index.is_monotonic_increasing:
+            raise InputValidationError("Timestamps are out of order")
+
         df = df.sort_index()
         exclude_cols = set()
 
@@ -181,7 +185,8 @@ def validate_input(
             raise InputValidationError(
                 f"Duplicate timestamps found: {preview}{' ...' if len(dupes) > 5 else ''}"
             )
-
+        if require_sorted and not df[timestamp_col].is_monotonic_increasing:
+            raise InputValidationError("Timestamps are out of order")
         df = df.sort_values(timestamp_col).reset_index(drop=True)
         df = df.set_index(timestamp_col)
         exclude_cols = set()
@@ -206,13 +211,16 @@ def validate_input(
     if missing_cols:
         raise InputValidationError(f"Declared sensor columns not found in data: {missing_cols}")
 
-    non_numeric = [c for c in sensor_cols if not pd.api.types.is_numeric_dtype(df[c])]
+    non_numeric = [c for c in sensor_cols if not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c])]
     if non_numeric:
         raise InputValidationError(f"Sensor column(s) are not numeric: {non_numeric}")
 
     nan_report = {c: int(df[c].isna().sum()) for c in sensor_cols if df[c].isna().any()}
     if nan_report:
         raise InputValidationError(f"Missing (NaN) values found in sensor columns: {nan_report}")
+    inf_cols = [c for c in sensor_cols if df[c].isin([float("inf"), float("-inf")]).any()]
+    if inf_cols:
+        raise InputValidationError(f"Infinite values found in sensor columns: {inf_cols}")
 
     if sensor_id is not None:
         df["sensor_id"] = sensor_id
